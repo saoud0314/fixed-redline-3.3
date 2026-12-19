@@ -1,10 +1,14 @@
 name: Build REDLINE desktop releases
+
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
+
 permissions:
   contents: write
+
 jobs:
   build:
     strategy:
@@ -14,52 +18,111 @@ jobs:
           - os: windows-latest
             target: win
             artifact: windows-build
+
           - os: ubuntu-22.04
             target: linux
             artifact: linux-build
+
     runs-on: ${{ matrix.os }}
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
-      - if: matrix.target == 'win'
+
+      - name: Find project directory
+        id: project
+        shell: bash
+        run: |
+          PACKAGE=$(find . -name package.json \
+            -not -path "*/node_modules/*" \
+            -not -path "*/vendor/*" \
+            | head -n 1)
+
+          if [ -z "$PACKAGE" ]; then
+            echo "ERROR: package.json not found!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PACKAGE")
+
+          echo "Project directory: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows
+        if: matrix.target == 'win'
+        working-directory: ${{ steps.project.outputs.dir }}
         run: npx electron-builder --win portable nsis --x64
-      - if: matrix.target == 'linux'
+
+      - name: Build Linux
+        if: matrix.target == 'linux'
+        working-directory: ${{ steps.project.outputs.dir }}
         run: npx electron-builder --linux AppImage --x64
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: release/*
+          path: ${{ steps.project.outputs.dir }}/release/*
           if-no-files-found: error
           retention-days: 30
+
   package:
     needs: build
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download Windows and Linux builds
+        uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Assemble ready-to-use ZIP
+
+      - name: Assemble REDLINE ZIP
         run: |
           VER=3.3.0
+
           mkdir -p "REDLINE-Game-Hub-${VER}"
-          find dist -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.yml' -o -name '*.blockmap' \) -exec cp {} "REDLINE-Game-Hub-${VER}/" \;
+
+          find dist -type f \( \
+            -name '*.exe' -o \
+            -name '*.AppImage' -o \
+            -name '*.yml' -o \
+            -name '*.blockmap' \
+          \) -exec cp {} "REDLINE-Game-Hub-${VER}/" \;
+
           cat > "REDLINE-Game-Hub-${VER}/README-FIRST.txt" <<TXT
           REDLINE GAME HUB ${VER}
-          Windows: run the portable .exe, or use the NSIS installer if present.
-          Linux: chmod +x the .AppImage, then run it.
+
+          WINDOWS:
+          Run the portable EXE or NSIS installer.
+
+          LINUX:
+          Make the AppImage executable and run it.
           TXT
-          cd "REDLINE-Game-Hub-${VER}" && zip -9 -r "../REDLINE-Game-Hub-${VER}-ALL-PLATFORMS.zip" .
-      - uses: actions/upload-artifact@v4
+
+          cd "REDLINE-Game-Hub-${VER}"
+
+          zip -9 -r "../REDLINE-Game-Hub-${VER}-ALL-PLATFORMS.zip" .
+
+      - name: Upload combined ZIP
+        uses: actions/upload-artifact@v4
         with:
           name: REDLINE-Game-Hub-3.3.0-ALL-PLATFORMS
           path: REDLINE-Game-Hub-3.3.0-ALL-PLATFORMS.zip
           if-no-files-found: error
           retention-days: 30
-      - if: startsWith(github.ref, 'refs/tags/')
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: REDLINE-Game-Hub-3.3.0-ALL-PLATFORMS.zip
