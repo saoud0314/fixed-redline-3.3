@@ -1,0 +1,66 @@
+name: Build REDLINE desktop releases
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win
+            artifact: windows-build
+          - os: ubuntu-22.04
+            target: linux
+            artifact: linux-build
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - if: matrix.target == 'win'
+        run: npx electron-builder --win portable nsis --x64
+      - if: matrix.target == 'linux'
+        run: npx electron-builder --linux AppImage --x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Assemble ready-to-use ZIP
+        run: |
+          VER=3.3.0
+          mkdir -p "REDLINE-Game-Hub-${VER}"
+          find dist -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.yml' -o -name '*.blockmap' \) -exec cp {} "REDLINE-Game-Hub-${VER}/" \;
+          cat > "REDLINE-Game-Hub-${VER}/README-FIRST.txt" <<TXT
+          REDLINE GAME HUB ${VER}
+          Windows: run the portable .exe, or use the NSIS installer if present.
+          Linux: chmod +x the .AppImage, then run it.
+          TXT
+          cd "REDLINE-Game-Hub-${VER}" && zip -9 -r "../REDLINE-Game-Hub-${VER}-ALL-PLATFORMS.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: REDLINE-Game-Hub-3.3.0-ALL-PLATFORMS
+          path: REDLINE-Game-Hub-3.3.0-ALL-PLATFORMS.zip
+          if-no-files-found: error
+          retention-days: 30
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: REDLINE-Game-Hub-3.3.0-ALL-PLATFORMS.zip
