@@ -34,24 +34,48 @@ jobs:
         with:
           node-version: 22
 
-      - name: Find project directory
+      - name: Inspect and locate project
         id: project
         shell: bash
         run: |
-          PACKAGE=$(find . -name package.json \
+          echo "===== REPOSITORY CONTENTS ====="
+          ls -la
+
+          echo "===== SEARCHING FOR PACKAGE.JSON ====="
+
+          PACKAGE=$(find . \
+            -type f \
+            -name package.json \
             -not -path "*/node_modules/*" \
+            -not -path "*/.git/*" \
             -not -path "*/vendor/*" \
             | head -n 1)
 
           if [ -z "$PACKAGE" ]; then
-            echo "ERROR: package.json not found!"
+            echo "::error::No package.json found in repository."
+            echo "Your Electron/npm project must be uploaded to GitHub."
+            echo "Please check the repository files."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PACKAGE")
 
+          echo "Found package.json: $PACKAGE"
           echo "Project directory: $PROJECT_DIR"
+
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Electron project
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          echo "===== PACKAGE CONFIGURATION ====="
+          cat package.json
+
+          if ! grep -q '"electron"' package.json; then
+            echo "::error::Electron dependency not found in package.json."
+            exit 1
+          fi
 
       - name: Install dependencies
         working-directory: ${{ steps.project.outputs.dir }}
@@ -67,7 +91,7 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         run: npx electron-builder --linux AppImage --x64
 
-      - name: Upload build
+      - name: Upload Windows and Linux builds
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -80,13 +104,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download Windows and Linux builds
+      - name: Download all builds
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Assemble REDLINE ZIP
+      - name: Create REDLINE combined ZIP
+        shell: bash
         run: |
           VER=3.3.0
 
@@ -99,14 +124,22 @@ jobs:
             -name '*.blockmap' \
           \) -exec cp {} "REDLINE-Game-Hub-${VER}/" \;
 
+          if [ -z "$(ls -A REDLINE-Game-Hub-${VER})" ]; then
+            echo "::error::No release files found."
+            exit 1
+          fi
+
           cat > "REDLINE-Game-Hub-${VER}/README-FIRST.txt" <<TXT
           REDLINE GAME HUB ${VER}
 
           WINDOWS:
-          Run the portable EXE or NSIS installer.
+          Run the portable EXE or install using the NSIS installer.
 
           LINUX:
           Make the AppImage executable and run it.
+
+          REDLINE DESKTOP RELEASE
+          Version: ${VER}
           TXT
 
           cd "REDLINE-Game-Hub-${VER}"
